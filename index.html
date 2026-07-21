@@ -91,6 +91,7 @@ const seen = new Set();      // códigos ya agregados (evita duplicados)
 const order = [];            // orden de llegada
 let lastCode = "", lastTime = 0;
 let candidate = "", candidateCount = 0;   // confirmación de doble lectura
+let lastBeat = 0;                         // latido del log
 const ICCID = /^\d{15,22}$/;              // un ICCID son ~19-20 dígitos
 
 function setStatus(msg, color) {
@@ -198,8 +199,13 @@ async function start() {
     await reader.decodeFromConstraints(
       { video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
       $("video"),
-      (result) => {
-        if (!result) return;
+      (result, err) => {
+        if (!result) {
+          // latido: confirma que la cámara sigue viva aunque no vea código
+          const t = Date.now();
+          if (t - lastBeat > 2000) { lastBeat = t; log("cámara activa, buscando… (nada legible aún)", "t"); }
+          return;
+        }
         const code = result.getText().trim();
         const fmt = result.getBarcodeFormat ? ZXing.BarcodeFormat[result.getBarcodeFormat()] : "?";
         // ignora lecturas que no parezcan un ICCID (evita basura tipo "BAB")
@@ -227,6 +233,12 @@ async function start() {
     $("stop").disabled = false;
     $("hint").style.display = "none";
     setStatus("Cámara activa. Apunta a un código de barras.", "#22c55e");
+    // muestra a qué resolución quedó la cámara
+    try {
+      const track = $("video").srcObject.getVideoTracks()[0];
+      const s = track.getSettings();
+      log(`cámara iniciada: ${s.width}×${s.height} — ${track.label || "webcam"}`, "ok");
+    } catch (e) { log("cámara iniciada", "ok"); }
   } catch (e) {
     setStatus("No se pudo abrir la cámara: " + (e && e.message ? e.message : e), "#ef4444");
   }
