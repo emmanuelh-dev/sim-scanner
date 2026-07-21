@@ -55,6 +55,7 @@
   <div class="row">
     <button id="start">Iniciar cámara</button>
     <button id="stop" class="ghost" disabled>Pausar</button>
+    <button id="torch" class="ghost" disabled title="Solo en cámaras compatibles (teléfono)">🔦 Flash</button>
     <span class="counter"><span id="count">0</span> de 30</span>
   </div>
   <div id="status"></div>
@@ -92,6 +93,7 @@ const order = [];            // orden de llegada
 let lastCode = "", lastTime = 0;
 let candidate = "", candidateCount = 0;   // confirmación de doble lectura
 let lastBeat = 0;                         // latido del log
+let videoTrack = null, torchOn = false;   // control del flash
 const ICCID = /^\d{15,22}$/;              // un ICCID son ~19-20 dígitos
 
 function setStatus(msg, color) {
@@ -233,18 +235,44 @@ async function start() {
     $("stop").disabled = false;
     $("hint").style.display = "none";
     setStatus("Cámara activa. Apunta a un código de barras.", "#22c55e");
-    // muestra a qué resolución quedó la cámara
+    // muestra a qué resolución quedó la cámara y revisa si hay flash
     try {
-      const track = $("video").srcObject.getVideoTracks()[0];
-      const s = track.getSettings();
-      log(`cámara iniciada: ${s.width}×${s.height} — ${track.label || "webcam"}`, "ok");
+      videoTrack = $("video").srcObject.getVideoTracks()[0];
+      const s = videoTrack.getSettings();
+      log(`cámara iniciada: ${s.width}×${s.height} — ${videoTrack.label || "webcam"}`, "ok");
+      const caps = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
+      if (caps && caps.torch) {
+        $("torch").disabled = false;
+        log("flash disponible en esta cámara", "ok");
+      } else {
+        $("torch").disabled = true;
+        log("esta cámara no tiene flash", "t");
+      }
     } catch (e) { log("cámara iniciada", "ok"); }
   } catch (e) {
     setStatus("No se pudo abrir la cámara: " + (e && e.message ? e.message : e), "#ef4444");
   }
 }
 
+async function toggleTorch() {
+  if (!videoTrack) return;
+  torchOn = !torchOn;
+  try {
+    await videoTrack.applyConstraints({ advanced: [{ torch: torchOn }] });
+    $("torch").textContent = torchOn ? "🔦 Flash ON" : "🔦 Flash";
+    log(torchOn ? "flash encendido" : "flash apagado", "ok");
+  } catch (e) {
+    torchOn = false;
+    log("no se pudo cambiar el flash: " + (e && e.message ? e.message : e), "bad");
+  }
+}
+
 function stop() {
+  if (torchOn && videoTrack) { videoTrack.applyConstraints({ advanced: [{ torch: false }] }).catch(()=>{}); }
+  torchOn = false;
+  videoTrack = null;
+  $("torch").disabled = true;
+  $("torch").textContent = "🔦 Flash";
   if (reader) reader.reset();
   running = false;
   $("start").disabled = false;
@@ -256,6 +284,7 @@ function stop() {
 
 $("start").addEventListener("click", start);
 $("stop").addEventListener("click", stop);
+$("torch").addEventListener("click", toggleTorch);
 $("manualAdd").addEventListener("click", () => {
   if (addCode($("manualInput").value)) $("manualInput").value = "";
 });
